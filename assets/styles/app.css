@@ -25,6 +25,7 @@
    whose component styles live in @layer utilities. */
 @import "./layout.css";
 @import "./components/documents-table.css";
+@import "./components/error-pages.css";
 
 @source "../../templates";
 @source "../../src";
