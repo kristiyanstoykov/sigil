@@ -1,37 +1,54 @@
 {#
-    Generic error page (500 and any status without a specific template).
-    Symfony picks templates in this directory by convention: error<code>.html.twig,
-    falling back to this file. Rendered in prod mode; dev shows the debug page.
-    Preview in dev: /_error/500, /_error/404, … (config/routes/framework.yaml).
-    Must not assume an authenticated user - extends the bare base shell.
+    Error pages, on the public site's header and footer. Symfony picks error<code>.html.twig here,
+    falling back to this file (any status without its own); dev preview at /_error/<code>.
+    Phones and tablets get the number written on navy, lg+ the number signed on a sheet.
+    A routing 404 is raised before the firewall, so app.user is empty there even when signed in.
 #}
-{% extends 'base.html.twig' %}
+{% extends 'site/base_site.html.twig' %}
 
-{% block title %}{{ status_code|default(500) }} - Sigil{% endblock %}
+{% block title %}{{ block('error_heading')|trim }} - Sigil{% endblock %}
 
-{% block body_class %}sigil-aurora{% endblock %}
-
-{% block body %}
-<section>
-    <div class="flex flex-col items-center justify-center px-6 py-8 mx-auto min-h-screen">
-        <div class="w-full max-w-md">
-            <div class="flex flex-col items-center mb-6">
-                <img src="{{ asset('images/sigil-blue-900.svg') }}" alt="Sigil" width="72" height="50">
+{% block site_content %}
+{# Handwritten numbers exist for these; any other status shows its code in type. #}
+{% set drawn = status_code in [403, 404, 500] %}
+<section class="error-page flex min-h-[calc(100svh-10rem)] items-center overflow-hidden">
+    <div class="mx-auto flex w-full max-w-[1200px] flex-col-reverse items-center gap-9 px-4 py-10 sm:px-6 lg:flex-row lg:gap-[72px] lg:py-16">
+        <div class="flex w-full flex-col items-center gap-8 text-center lg:min-w-0 lg:flex-1 lg:items-start lg:text-left">
+            <div class="flex flex-col gap-3 lg:gap-4">
+                <h1 class="mb-0 text-[44px] font-bold leading-[1.1] tracking-[-0.01em] text-balance text-white lg:text-[64px] lg:leading-[1.05] lg:tracking-[-0.02em]">{% block error_heading %}Something went wrong{% endblock %}</h1>
+                <p class="mb-0 text-lg text-balance text-white/75 lg:text-[19px]">{% block error_text %}The fault is on our side. Try again in a few minutes.{% endblock %}</p>
             </div>
-
-            <div class="glass-card p-8 text-center">
-                <div class="inline-flex w-12 h-12 items-center justify-center rounded-lg bg-danger-500/10 text-danger-600 mb-4">
-                    <i class="ti ti-alert-triangle text-2xl leading-none" aria-hidden="true"></i>
-                </div>
-                <p class="text-sm font-semibold uppercase tracking-wider text-theme-secondarytextcolor mb-1">Error {{ status_code|default(500) }}</p>
-                <h1 class="text-xl font-bold text-theme-headings mb-2">{% block error_heading %}Something went wrong{% endblock %}</h1>
-                <p class="text-sm text-theme-secondarytextcolor leading-relaxed mb-6">
-                    {% block error_text %}An unexpected error occurred on our side. Nothing you did caused this - please try again in a moment.{% endblock %}
-                </p>
-                <a href="{{ path('app_dashboard') }}" class="btn btn-primary inline-flex items-center gap-2">
-                    <i class="ti ti-home text-base leading-none" aria-hidden="true"></i>
-                    Back to Sigil
+            <div class="flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
+                <a href="{{ path('app_home') }}" class="btn btn-lg btn-primary !bg-primary-600 hover:!bg-primary-400">
+                    <i class="ti ti-home me-2" aria-hidden="true"></i>Back to home
                 </a>
+                <a href="{{ path('app_dashboard') }}" class="btn btn-lg border border-white/20 text-white hover:bg-white/10 hover:text-white">Open dashboard</a>
+            </div>
+        </div>
+
+        {% if drawn %}
+            <img src="{{ asset('images/errors/' ~ status_code ~ '-navy.svg') }}" alt="Error {{ status_code }}" class="error-page-scrawl lg:hidden">
+        {% else %}
+            <p class="mb-0 text-[120px] font-bold leading-none text-primary-300 lg:hidden">{{ status_code }}</p>
+        {% endif %}
+
+        <div role="img" aria-label="Error {{ status_code }}" class="hidden w-full rounded-2xl border border-white/15 bg-white/5 p-5 lg:block lg:min-w-0 lg:flex-[1.35]">
+            <div class="card mb-0 flex min-h-[clamp(340px,35vw,500px)] flex-col justify-between gap-10 p-[clamp(28px,4vw,52px)]">
+                <div class="flex flex-col gap-4" aria-hidden="true">
+                    <div class="mb-3 h-4 w-[38%] rounded bg-primary-100"></div>
+                    <div class="h-2 w-full rounded bg-theme-border"></div>
+                    <div class="h-2 w-[94%] rounded bg-theme-border"></div>
+                    <div class="h-2 w-[97%] rounded bg-theme-border"></div>
+                    <div class="h-2 w-[61%] rounded bg-theme-border"></div>
+                </div>
+                <div class="flex items-end gap-3.5 border-b-[1.5px] border-theme-secondarytextcolor" aria-hidden="true">
+                    <i class="ti ti-x mb-2.5 text-theme-secondarytextcolor"></i>
+                    {% if drawn %}
+                        <img src="{{ asset('images/errors/' ~ status_code ~ '-sheet.svg') }}" alt="" class="mx-auto mb-1.5 h-auto min-w-0 max-w-[420px] flex-1">
+                    {% else %}
+                        <p class="mx-auto mb-0 text-[160px] font-bold leading-none text-primary-600">{{ status_code }}</p>
+                    {% endif %}
+                </div>
             </div>
         </div>
     </div>

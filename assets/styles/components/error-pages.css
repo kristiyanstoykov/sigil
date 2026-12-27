@@ -1,0 +1,15 @@
+/* Error pages (templates/bundles/TwigBundle/Exception). The handwritten numbers and their
+   animation are self-contained files in assets/images/errors/. */
+
+.error-page {
+    background-image: radial-gradient(circle, rgb(255 255 255 / 0.1) 1px, transparent 1.4px);
+    background-size: 24px 24px;
+}
+
+/* On phones the number is wider than the screen on purpose: the underline runs off the edge. */
+.error-page-scrawl {
+    flex: none;
+    width: clamp(min(660px, 169vw), 100%, 1120px);
+    max-width: none;
+    height: auto;
+}
