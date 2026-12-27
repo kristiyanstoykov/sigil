@@ -57,7 +57,8 @@ jobs:
 
             # The Python drivers' dependencies are pinned in requirements.txt.
             - name: Audit Python dependencies
-              run: pipx run pip-audit --strict -r requirements.txt
+              # pillow ImageMath (CVE-2026-137940): no fix released and Sigil never calls ImageMath; drop once pillow ships one.
+              run: pipx run pip-audit --strict -r requirements.txt --ignore-vuln CVE-2026-137940
 
     ci:
         needs: gate
