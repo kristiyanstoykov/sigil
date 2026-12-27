@@ -35,6 +35,8 @@ parameters:
 
     # A default, so a deployment picks DigiCert with SIGIL_TSA_ACTIVE_BACKEND alone.
     env(SIGIL_TSA_DIGICERT_URL): 'http://timestamp.digicert.com'
+    # Optional extra roots for a private classical TSA (ADR-016); compose sets it for local_uts.
+    env(SIGIL_TSA_TRUST_ROOTS): ''
 
 services:
     # default configuration for services in *this* file

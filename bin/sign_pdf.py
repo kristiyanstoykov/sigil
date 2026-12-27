@@ -7,11 +7,15 @@ Symfony app (Signing module) with a JSON request on stdin; emits a JSON
 response on stdout. The PIN travels only via that stdin JSON: never argv,
 never disk (same contract as bin/issue_cert.py).
 
-Produces PAdES-B-T: a PAdES (ETSI.CAdES.detached) signature in the certificate's
-suite (ADR-014: ECDSA P-384 or ML-DSA-65, SHA-384 content digest either way)
-with a signature timestamp from an RFC 3161 TSA when one is supplied; without a
-TSA it degrades to PAdES-B-B. A visible signature appearance (the Sigil stamp) is drawn
-on the chosen page.
+Produces PAdES-B-LTA (ADR-016): a PAdES (ETSI.CAdES.detached) signature in the
+certificate's suite (ADR-014: ECDSA P-384 or ML-DSA-65, SHA-384 content digest
+either way), a signature timestamp from the classical RFC 3161 TSA when one is
+supplied, the validation data (certificates, Sigil's CRLs, the TSA's OCSP) in the
+DSS, then a document timestamp signed in-process with Sigil's ML-DSA-65 archive
+TSA key - so the time evidence is post-quantum whatever the signature's suite.
+Without a classical TSA there is no signature timestamp (B-B + DSS + archive
+timestamp). All of it happens here or nothing is returned. A visible signature
+appearance (the Sigil stamp) is drawn on the chosen page.
 
 Request:
 {
@@ -24,7 +28,13 @@ Request:
   "field_name": "Signature1",
   "reason": "..." | null,
   "location": "..." | null,
-  "tsa_url": "http://tsa:318.../" | null,             // null => B-B, no timestamp
+  "tsa_url": "http://tsa:318.../" | null,             // null => no signature timestamp
+  "ltv": {"trust_roots_pem": "<Sigil CA bundle>",      // our roots; with fetch, system roots too
+          "crls_b64": ["<DER>", ...],                  // Sigil's own CRLs, never fetched
+          "fetch": true,                               // fetch the classical TSA's revocation data
+          "own_crl_prefix": "https://<host>/crl/"},    // ...but never Sigil's own CRLs
+  "archive_tsa": {"token_label": "sigil-tsa-...", "key_label": "sign", "pin": "...",
+                  "cert_pem": "...", "chain_pem": "<ML-DSA CA>", "policy": "<OID>"},
   "appearance": {
       "signer_name": "KRISTIYAN LYUBOMIROV STOYKOV",
       "brand": "Sigil", "tagline": "Signum Veritatis",
@@ -36,6 +46,8 @@ Request:
 }
 
 Response: {"ok": true, "pdf_b64": "..."}  or  {"ok": false, "error": "..."}
+Stage errors (PyHankoAdapter::EXPLAINED): TimestampUnavailable, RevocationUnavailable
+(the classical TSA side), ArchiveTimestampFailed (Sigil's own side).
 """
 import base64
 import datetime
@@ -45,15 +57,20 @@ import sys
 
 import pkcs11
 
-from asn1crypto import algos, pem, x509
+from asn1crypto import algos, cms, crl as acrl, pem, tsp, x509
 # Registers the ML-DSA OIDs (RFC 9881/9882) in asn1crypto's maps; 1.5.x lacks them.
 import pyhanko_certvalidator.asn1_types  # noqa: F401
 from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
 from pyhanko.pdf_utils.reader import PdfFileReader
 from pyhanko.sign import fields, signers
+from pyhanko.sign.signers.pdf_signer import TimestampDSSContentSettings
 from pyhanko.config.pkcs11 import TokenCriteria
 from pyhanko.sign.pkcs11 import PKCS11Signer, open_pkcs11_session
-from pyhanko.sign.timestamps import HTTPTimeStamper
+from pyhanko.sign.timestamps import HTTPTimeStamper, TimeStamper
+from pyhanko.sign.timestamps.common_utils import TimestampRequestError, get_nonce
+from pyhanko_certvalidator import ValidationContext
+from pyhanko_certvalidator.fetchers.aiohttp_fetchers import AIOHttpFetcherBackend
+from pyhanko_certvalidator.fetchers.api import CRLFetcher, Fetchers
 from pyhanko.pdf_utils import layout
 from pyhanko.stamp import StaticStampStyle
 
@@ -94,6 +111,81 @@ SIGIL_FIELD_PREFIX = "SigilSignature"
 def fail(message: str) -> None:
     json.dump({"ok": False, "error": message}, sys.stdout)
     sys.exit(1)
+
+
+class StageError(Exception):
+    """A failure the app can explain; carries a stable code, never a message."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def is_network_error(exc: BaseException) -> bool:
+    return isinstance(exc, OSError) or type(exc).__module__.split(".")[0] in ("aiohttp", "requests", "urllib3")
+
+
+class ArchiveTimeStamper(TimeStamper):
+    """Sigil's archive TSA, in-process: an RFC 3161 token signed in the TSA token (ML-DSA)."""
+
+    def __init__(self, signer: PKCS11Signer, tsa_cert: x509.Certificate, policy: str):
+        super().__init__()
+        self.signer, self.tsa_cert, self.policy = signer, tsa_cert, policy
+
+    async def async_request_tsa_response(self, req: tsp.TimeStampReq) -> tsp.TimeStampResp:
+        info = {
+            "version": "v1",
+            "policy": self.policy,
+            "message_imprint": req["message_imprint"],
+            "serial_number": get_nonce(),
+            "gen_time": datetime.datetime.now(datetime.timezone.utc),
+            "accuracy": {"seconds": 1},
+            "tsa": x509.GeneralName(name="directory_name", value=self.tsa_cert.subject),
+        }
+        if req["nonce"].native is not None:
+            info["nonce"] = req["nonce"]
+        content = cms.EncapsulatedContentInfo(
+            {"content_type": "tst_info", "content": cms.ParsableOctetString(tsp.TSTInfo(info).dump())})
+        # use_cades: signing-certificate-v2 in the signed attributes (RFC 5816, EN 319 422).
+        token = await self.signer.async_sign_general_data(content, "sha384", detached=False, use_cades=True)
+        return tsp.TimeStampResp({"status": {"status": "granted"}, "time_stamp_token": token})
+
+
+class SkipOwnCrls(CRLFetcher):
+    """pyHanko fetches every CRL URL even when the CRL is supplied; ours always is.
+
+    Without this each signature would request /crl/ from Sigil's own public
+    domain - slow, or failing where the host cannot reach itself.
+    """
+
+    def __init__(self, inner: CRLFetcher, own_prefix: str):
+        self.inner, self.own_prefix = inner, own_prefix
+
+    def is_own(self, cert) -> bool:
+        urls = [dp.url for dp in getattr(cert, "crl_distribution_points", None) or []]
+        return bool(urls) and all(u and u.startswith(self.own_prefix) for u in urls)
+
+    async def fetch(self, cert, *, use_deltas=None):
+        return [] if self.is_own(cert) else await self.inner.fetch(cert, use_deltas=use_deltas)
+
+    def fetched_crls(self):
+        return self.inner.fetched_crls()
+
+    def fetched_crls_for_cert(self, cert):
+        return [] if self.is_own(cert) else self.inner.fetched_crls_for_cert(cert)
+
+
+def validation_context(ltv: dict) -> ValidationContext:
+    roots = load_ca_chain(ltv["trust_roots_pem"])
+    crls = [acrl.CertificateList.load(base64.b64decode(c)) for c in ltv["crls_b64"]]
+    if ltv.get("fetch"):
+        # The classical TSA chains to a public root: system roots plus ours, fetching
+        # on - except for Sigil's own CRLs, which are supplied above.
+        f = AIOHttpFetcherBackend().get_fetchers()
+        fetchers = Fetchers(ocsp_fetcher=f.ocsp_fetcher, cert_fetcher=f.cert_fetcher,
+                            crl_fetcher=SkipOwnCrls(f.crl_fetcher, ltv["own_crl_prefix"]))
+        return ValidationContext(extra_trust_roots=roots, crls=crls, allow_fetching=True, fetchers=fetchers)
+    return ValidationContext(trust_roots=roots, crls=crls, allow_fetching=False)
 
 
 def load_ca_chain(chain_pem: str):
@@ -340,6 +432,10 @@ def main() -> None:
             subfilter=fields.SigSeedSubFilter.PADES,
             reason=req.get("reason") or None,
             location=req.get("location") or None,
+            embed_validation_info=True,
+            validation_context=validation_context(req["ltv"]),
+            # The archive timestamp is ours (ML-DSA), not the classical TSA's: added below.
+            use_pades_lta=False,
         )
 
         stamp_ts = datetime.datetime.now(datetime.timezone.utc).strftime(STAMP_TS_FORMAT)
@@ -373,20 +469,58 @@ def main() -> None:
             ),
         )
 
-        out = io.BytesIO()
-        pdf_signer.sign_pdf(writer, output=out)
+        signed = io.BytesIO()
+        try:
+            pdf_signer.sign_pdf(writer, output=signed)
+        except TimestampRequestError:
+            raise StageError("TimestampUnavailable")
+        except Exception as exc:  # noqa: BLE001 - classified, re-raised below
+            if is_network_error(exc):
+                raise StageError("RevocationUnavailable")
+            raise
     finally:
         session.close()
 
+    out = archive_timestamp(signed.getvalue(), req)
+
     json.dump(
-        {"ok": True, "pdf_b64": base64.b64encode(out.getvalue()).decode()},
+        {"ok": True, "pdf_b64": base64.b64encode(out).decode()},
         sys.stdout,
     )
+
+
+def archive_timestamp(pdf_bytes: bytes, req: dict) -> bytes:
+    """B-LTA: a document timestamp from Sigil's ML-DSA archive TSA over everything so far."""
+    tsa = req["archive_tsa"]
+    try:
+        session = open_pkcs11_session(
+            req["module"], token_criteria=TokenCriteria(label=tsa["token_label"]), user_pin=tsa["pin"])
+        try:
+            tsa_cert = load_cert(tsa["cert_pem"])
+            signer = PKCS11Signer(
+                session, signing_cert=tsa_cert, key_label=tsa["key_label"],
+                ca_chain=load_ca_chain(tsa["chain_pem"]),
+                signature_mechanism=algos.SignedDigestAlgorithm({"algorithm": "mldsa65"}),
+            )
+            writer = IncrementalPdfFileWriter(io.BytesIO(pdf_bytes), strict=False)
+            out = io.BytesIO()
+            # The TSA's own validation data goes in BEFORE its timestamp, so the
+            # file ends with the archive timestamp covering all of it (no VRI: deprecated).
+            signers.PdfTimeStamper(ArchiveTimeStamper(signer, tsa_cert, tsa["policy"])).timestamp_pdf(
+                writer, "sha384", validation_context(req["ltv"]), output=out,
+                dss_settings=TimestampDSSContentSettings(update_before_ts=True, include_vri=False))
+        finally:
+            session.close()
+    except Exception:  # noqa: BLE001 - boundary: our side, one stable code
+        raise StageError("ArchiveTimestampFailed")
+    return out.getvalue()
 
 
 if __name__ == "__main__":
     try:
         main()
+    except StageError as exc:
+        fail(exc.code)
     except pkcs11.exceptions.MechanismInvalid:
         # The token does not implement the certificate's suite.
         fail("UnsupportedAlgorithm")

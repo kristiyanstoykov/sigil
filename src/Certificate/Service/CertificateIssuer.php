@@ -6,6 +6,8 @@ namespace App\Certificate\Service;
 
 use App\AuditLog\AuditLoggerInterface;
 use App\AuditLog\Enum\AuditSeverity;
+use App\Certificate\Algorithm\MlDsa65;
+use App\Certificate\Algorithm\SignatureAlgorithmInterface;
 use App\Certificate\Algorithm\SignatureAlgorithmRegistry;
 use App\Certificate\Entity\Certificate;
 use App\Certificate\Repository\CertificateRepository;
@@ -16,6 +18,7 @@ use App\Core\Process\JsonDriver;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -48,6 +51,11 @@ class CertificateIssuer
         private readonly JsonDriver $driver,
         private readonly SuiteCredentials $credentials,
         private readonly PinHasher $pinHasher,
+        private readonly CrlPublisher $crl,
+        private readonly TimestampAuthority $tsa,
+        private readonly UrlGeneratorInterface $urls,
+        #[Autowire(env: 'SIGIL_TSA_PIN')]
+        private readonly string $tsaPin,
     ) {
     }
 
@@ -89,6 +97,7 @@ class CertificateIssuer
                 ],
                 'subject_algorithm' => $algorithm->toDriverSpec(),
                 'issuer_algorithm' => $algorithm->toDriverSpec(),
+                'crl_url' => $this->crlUrl($algorithm),
             ]);
 
             $this->tokens->writeCertificate(
@@ -163,6 +172,8 @@ class CertificateIssuer
             );
         });
 
+        $this->crl->republishFor($certificate);
+
         // Destroying the key is housekeeping: the signing gate already refuses a
         // revoked certificate, so a failure here is recorded, not raised.
         try {
@@ -192,12 +203,13 @@ class CertificateIssuer
     }
 
     /**
-     * CA bootstrap (sigil:ca:init) for the active suite. Refuses to touch an
-     * existing CA; a different suite gets its own token and file (ADR-014).
+     * CA bootstrap (sigil:ca:init) for the active suite, or for $suite (the
+     * archive TSA always needs the ML-DSA one). Refuses to touch an existing CA;
+     * a different suite gets its own token and file (ADR-014).
      */
-    public function bootstrapCa(): string
+    public function bootstrapCa(?SignatureAlgorithmInterface $suite = null): string
     {
-        $algorithm = $this->algorithms->active();
+        $algorithm = $suite ?? $this->algorithms->active();
         $caTokenLabel = $this->credentials->caTokenLabel($algorithm);
         $caCertPath = $this->credentials->caCertPath($algorithm);
 
@@ -311,6 +323,7 @@ class CertificateIssuer
             ],
             'subject_algorithm' => $algorithm->toDriverSpec(),
             'issuer_algorithm' => $algorithm->toDriverSpec(),
+            'crl_url' => $this->crlUrl($algorithm),
         ]);
 
         $this->tokens->writeCertificate(
@@ -329,6 +342,101 @@ class CertificateIssuer
         );
 
         return $sealCertPath;
+    }
+
+    /**
+     * Archive TSA bootstrap and rotation (sigil:tsa:init, ADR-016). Idempotent:
+     * provisions the ML-DSA CA if absent, then a TSA key + certificate unless the
+     * current key is still inside its use period. A rotation destroys the older
+     * keys - their certificates live on inside every timestamp they signed.
+     *
+     * @return string|null the new token's label, or null when nothing was due
+     */
+    public function bootstrapTsa(): ?string
+    {
+        $suite = $this->algorithms->get(MlDsa65::ID);
+        $caCertPath = $this->credentials->caCertPath($suite);
+        if (!is_file($caCertPath)) {
+            $this->bootstrapCa($suite);
+        }
+
+        $previous = $this->tsa->currentLabel();
+        if (null !== $previous && !$this->tsa->isDue($previous, TimestampAuthority::ROTATE_EARLY_DAYS)) {
+            return null;
+        }
+
+        $caCertPem = (string) file_get_contents($caCertPath);
+        $caExpires = (int) (openssl_x509_parse($caCertPem)['validTo_time_t'] ?? 0);
+        $days = min(TimestampAuthority::CERT_DAYS, intdiv($caExpires - $this->now()->getTimestamp(), 86400));
+        if ($caExpires <= $this->now()->modify(sprintf('+%d years', TimestampAuthority::KEY_USE_YEARS))->getTimestamp()) {
+            throw new DomainException('The ML-DSA CA expires before a new archive TSA key would end its use period; renew the CA first.');
+        }
+
+        $label = TimestampAuthority::TOKEN_PREFIX.$this->now()->format('Ymd');
+        $created = false;
+        try {
+            $this->tokens->initToken($label, $this->tsaPin);
+            $created = true;
+            $this->tokens->generateKeyPair($label, $suite, self::KEY_LABEL, self::KEY_ID, $this->tsaPin);
+            $result = $this->issueTsaCertificate($label, $suite, $caCertPem, $days);
+            $this->tokens->writeCertificate($label, self::pemToDer($result['certificate_pem']), self::KEY_LABEL, self::KEY_ID, $this->tsaPin);
+        } catch (\Throwable $e) {
+            // A half-built token would read as the current, not-yet-due key. Only
+            // ours: if initToken itself failed, a token of that name may be another process's.
+            if ($created) {
+                $this->tokens->deleteToken($label);
+            }
+
+            throw $e;
+        }
+        $this->writeCertFile($this->credentials->tsaCertPath($label), $result['certificate_pem']);
+
+        foreach ($this->tokens->tokenLabels() as $other) {
+            if ($other !== $label && str_starts_with($other, TimestampAuthority::TOKEN_PREFIX)) {
+                $this->tokens->deleteToken($other);
+            }
+        }
+
+        $this->auditLogger->log(
+            action: 'certificate.tsa_initialized',
+            payload: ['serialNumber' => $result['serial_number'], 'tokenLabel' => $label, 'replaces' => $previous, 'notAfter' => $result['not_after']],
+            severity: AuditSeverity::Warning,
+        );
+
+        return $label;
+    }
+
+    /**
+     * @return array{certificate_pem: string, serial_number: string, subject_dn: string, not_before: string, not_after: string}
+     */
+    private function issueTsaCertificate(string $label, SignatureAlgorithmInterface $suite, string $caCertPem, int $days): array
+    {
+        return $this->runDriver([
+            'mode' => 'issue',
+            'profile' => 'tsa',
+            'module' => $this->modulePath,
+            'signer' => [
+                'token_label' => $this->credentials->caTokenLabel($suite),
+                'key_label' => self::KEY_LABEL,
+                'pin' => $this->caPin,
+            ],
+            'subject' => [
+                'country_name' => 'BG',
+                'organization_name' => 'Sigil',
+                'common_name' => 'Sigil Signum Veritatis Archive TSA',
+            ],
+            'validity_days' => $days,
+            'issuer_cert_pem' => $caCertPem,
+            'subject_pubkey' => ['token_label' => $label, 'key_label' => self::KEY_LABEL],
+            'subject_algorithm' => $suite->toDriverSpec(),
+            'issuer_algorithm' => $suite->toDriverSpec(),
+            'crl_url' => $this->crlUrl($suite),
+        ]);
+    }
+
+    private function crlUrl(SignatureAlgorithmInterface $suite): string
+    {
+        return $this->urls->generate('app_crl', ['slug' => $suite->slug()], UrlGeneratorInterface::ABSOLUTE_URL);
     }
 
     /**

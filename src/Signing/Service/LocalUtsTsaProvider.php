@@ -19,6 +19,11 @@ final class LocalUtsTsaProvider implements TsaProviderInterface
     ) {
     }
 
+    public function label(): string
+    {
+        return 'Local TSA (dev)';
+    }
+
     public function id(): string
     {
         return 'local_uts';

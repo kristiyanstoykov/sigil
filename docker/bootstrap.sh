@@ -9,6 +9,10 @@ set -e
 
 ENV="${1:-dev}"
 console() { php bin/console -e "$ENV" --no-interaction "$@"; }
+# Token provisioning one process at a time: after a reboot the app and the worker
+# start together, and two builds of one token destroy each other (ADR-016).
+LOCK="$(dirname "${KRYOPTIC_CONF:-/var/lib/kryoptic/token.conf}")/.provision.lock"
+provision() { flock "$LOCK" php bin/console -e "$ENV" --no-interaction "$@"; }
 
 echo "==> [$ENV] Database schema"
 console doctrine:database:create --if-not-exists
@@ -21,12 +25,21 @@ if [ "$ENV" != "test" ]; then
 fi
 
 echo "==> [$ENV] Certificate authority and delivery seal"
-console sigil:ca:init --if-missing
-console sigil:seal:init --if-missing
+provision sigil:ca:init --if-missing
+provision sigil:seal:init --if-missing
+
+# ADR-016: provisions (and after 3 years rotates) the ML-DSA archive TSA key.
+# Outside test a failure must not keep the site down - signing refuses on its own.
+echo "==> [$ENV] Archive timestamp authority"
+if [ "$ENV" = "test" ]; then
+    provision sigil:tsa:init
+else
+    provision sigil:tsa:init || echo "  !! archive TSA init failed - signing is refused until php bin/console sigil:tsa:init succeeds"
+fi
 
 # Every env, test included: the deletion tests archive real KEKs (ADR-015).
 echo "==> [$ENV] Archive key (PKCS#11 token)"
-console sigil:archive:init
+provision sigil:archive:init
 
 if [ "$ENV" != "test" ]; then
     # The active backend's bucket. A store still starting (MinIO) or a network

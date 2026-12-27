@@ -68,6 +68,8 @@ final class CertificateEnrollmentSubscriber implements EventSubscriberInterface
         $route = (string) $event->getRequest()->attributes->get('_route');
         if (\in_array($route, self::ALLOWED_ROUTES, true)
             || str_starts_with($route, 'app_certificate')
+            // A revocation list is public data for verifiers (ADR-016).
+            || 'app_crl' === $route
             || str_starts_with($route, 'app_document')
             // Asking other people to sign is not signing: the requester needs no
             // key of their own, only the people on the list do.

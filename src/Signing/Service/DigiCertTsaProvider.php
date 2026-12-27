@@ -19,6 +19,11 @@ final class DigiCertTsaProvider implements TsaProviderInterface
     ) {
     }
 
+    public function label(): string
+    {
+        return 'DigiCert';
+    }
+
     public function id(): string
     {
         return 'digicert';

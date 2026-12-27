@@ -21,5 +21,8 @@ fi
 
 [ -f tsa_serial ] || echo 01 > tsa_serial
 
+# The certificate alone, for the app to trust (ADR-016); the key stays here.
+cp tsa.crt /tsa-public/tsa.crt
+
 echo "[tsa] responder listening on :8318"
 exec python3 /tsa-src/tsa_server.py

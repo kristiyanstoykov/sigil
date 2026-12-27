@@ -34,6 +34,7 @@ final class TwoFactorEnrollmentSubscriber implements EventSubscriberInterface
         'app_home',        // the public site
         'app_privacy',
         'app_terms',
+        'app_crl',         // public revocation lists (ADR-016)
     ];
 
     public function __construct(

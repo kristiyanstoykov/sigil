@@ -19,6 +19,14 @@ until php bin/console dbal:run-sql --no-interaction "SELECT 1" >/dev/null 2>&1; 
     sleep 3
 done
 
+# Its var/ has no certificates: re-export them from the tokens (the app's bootstrap
+# made them), so the sweep can seal receipts with their B-LTA timestamp (ADR-016).
+# Under the bootstrap's lock: after a reboot the app runs the same commands at the same time.
+LOCK="$(dirname "${KRYOPTIC_CONF:-/var/lib/kryoptic/token.conf}")/.provision.lock"
+for c in "sigil:ca:init --if-missing" "sigil:seal:init --if-missing" "sigil:tsa:init"; do
+    flock "$LOCK" php bin/console $c --no-interaction -q || echo "  !! $c failed - receipts sealed by the sweep will fail"
+done
+
 trap 'kill -TERM "$child" 2>/dev/null; wait "$child"; exit 0' TERM INT
 
 echo "==> Messenger worker ($ENV)"

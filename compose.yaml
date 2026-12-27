@@ -10,6 +10,8 @@ services:
       - .:/app
       - /app/var
       - kryoptic_tokens:/var/lib/kryoptic
+      # The local TSA's self-signed certificate (never its key), trusted for B-LTA (ADR-016).
+      - tsa_public:/tsa-trust:ro
       # Caddy's certificates and state (FrankenPHP). Unused on plain-HTTP dev,
       # load-bearing in prod: without it every restart re-issues certificates.
       - caddy_data:/data
@@ -32,6 +34,8 @@ services:
       MERCURE_PUBLIC_URL: "http://localhost:8000/.well-known/mercure"
       KRYOPTIC_CONF: /var/lib/kryoptic/token.conf
       PKCS11_MODULE: /usr/lib/libkryoptic_pkcs11.so
+      # Only read when the file exists, i.e. once the local TSA has run.
+      SIGIL_TSA_TRUST_ROOTS: /tsa-trust/tsa.crt
       # Object storage (ADR-004/009). Active backend comes from .env / .env.test
       # (test=local) - NOT overridden here, so tests inside the container still
       # use the local backend. MinIO is opt-in (`--profile minio`, below); these
@@ -64,6 +68,7 @@ services:
       - .:/app
       - /app/var
       - kryoptic_tokens:/var/lib/kryoptic
+      - tsa_public:/tsa-trust:ro
     tmpfs:
       - /export-scratch:size=160m,mode=1700
     environment:
@@ -74,6 +79,8 @@ services:
       MERCURE_PUBLIC_URL: "http://localhost:8000/.well-known/mercure"
       KRYOPTIC_CONF: /var/lib/kryoptic/token.conf
       PKCS11_MODULE: /usr/lib/libkryoptic_pkcs11.so
+      # Only read when the file exists, i.e. once the local TSA has run.
+      SIGIL_TSA_TRUST_ROOTS: /tsa-trust/tsa.crt
       SIGIL_EXPORT_SCRATCH_DIR: /export-scratch
       MINIO_ENDPOINT: "http://minio:9000"
       MINIO_REGION: us-east-1
@@ -93,9 +100,13 @@ services:
     # Built by the app service; never try to pull it from a registry.
     pull_policy: never
     entrypoint: ["/tsa-src/entrypoint.sh"]
+    # The image's check probes Caddy; this service runs the responder instead.
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:8318/"]
     volumes:
       - ./docker/tsa:/tsa-src:ro
       - tsa_data:/tsa
+      - tsa_public:/tsa-public
     depends_on:
       app:
         condition: service_started
@@ -171,4 +182,5 @@ volumes:
   softhsm_tokens:
   minio_data:
   tsa_data:
+  tsa_public:
 

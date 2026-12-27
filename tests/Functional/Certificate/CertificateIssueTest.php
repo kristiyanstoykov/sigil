@@ -12,9 +12,11 @@ use App\Certificate\Entity\Certificate;
 use App\Certificate\Enum\CertificateStatus;
 use App\Certificate\Service\CertificateIssuer;
 use App\Certificate\Repository\CertificateRepository;
+use App\Certificate\Service\CrlPublisher;
 use App\Certificate\Service\PinHasher;
 use App\Certificate\Service\Pkcs11TokenManager;
 use App\Certificate\Service\SuiteCredentials;
+use App\Certificate\Service\TimestampAuthority;
 use App\Core\Entity\User;
 use App\Core\Process\JsonDriver;
 use App\Core\Exception\DomainException;
@@ -22,6 +24,7 @@ use App\Tests\Functional\AuthWebTestCase;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Process\Process;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 /**
  * Exercises the real chain: kryoptic token init, in-token keygen, CA-signed
@@ -128,7 +131,11 @@ class CertificateIssueTest extends AuthWebTestCase
             (string) ($_ENV['SIGIL_SEAL_PIN'] ?? $_SERVER['SIGIL_SEAL_PIN']),
             new JsonDriver($c->getParameter('kernel.project_dir').'/bin'),
             new SuiteCredentials($c->getParameter('kernel.project_dir').'/var/ca'),
-        $c->get(PinHasher::class),
+            $c->get(PinHasher::class),
+            $c->get(CrlPublisher::class),
+            $c->get(TimestampAuthority::class),
+            $c->get(UrlGeneratorInterface::class),
+            (string) ($_ENV['SIGIL_TSA_PIN'] ?? $_SERVER['SIGIL_TSA_PIN']),
         );
 
         $issuer->revoke($certificate, $user, 'user requested');
