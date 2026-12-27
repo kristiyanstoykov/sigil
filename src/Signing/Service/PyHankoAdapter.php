@@ -6,12 +6,16 @@ namespace App\Signing\Service;
 
 use App\AuditLog\AuditLoggerInterface;
 use App\Certificate\Algorithm\SignatureAlgorithmRegistry;
+use App\Certificate\Service\CrlPublisher;
+use App\Certificate\Service\SuiteCredentials;
+use App\Certificate\Service\TimestampAuthority;
 use App\Core\Process\DriverException;
 use App\Core\Process\JsonDriver;
 use App\AuditLog\Enum\AuditSeverity;
 use App\Signing\Exception\SigningException;
 use App\Signing\Exception\TokenPinRejectedException;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 /**
  * {@see PadesSignerInterface} backed by bin/sign_pdf.py over native PKCS#11.
@@ -39,7 +43,13 @@ final class PyHankoAdapter implements PadesSignerInterface
         'EncryptedPdf' => 'This PDF is password-protected, so it cannot be signed. Remove the password and upload it again.',
         'UnsupportedAlgorithm' => 'This certificate\'s signature suite is not supported by the signing driver.',
         'Timeout' => 'Signing timed out - most likely the timestamp authority did not answer. Nothing was signed; please try again.',
+        'TimestampUnavailable' => self::TIMESTAMP_SERVICE_DOWN,
+        'RevocationUnavailable' => self::TIMESTAMP_SERVICE_DOWN,
+        'ArchiveTimestampFailed' => self::ARCHIVE_FAILED,
     ];
+
+    private const string TIMESTAMP_SERVICE_DOWN = 'The timestamp service did not respond. Nothing was signed. Please try again in a few minutes.';
+    private const string ARCHIVE_FAILED = 'Sigil could not complete the long-term timestamp. Nothing was signed.';
 
     public function __construct(
         private readonly AuditLoggerInterface $auditLogger,
@@ -47,11 +57,28 @@ final class PyHankoAdapter implements PadesSignerInterface
         private readonly JsonDriver $driver,
         #[Autowire(env: 'PKCS11_MODULE')]
         private readonly string $modulePath,
+        private readonly CrlPublisher $crl,
+        private readonly TimestampAuthority $archiveTsa,
+        private readonly SuiteCredentials $credentials,
+        private readonly TsaProviderRegistry $tsa,
+        #[Autowire(env: 'SIGIL_TSA_TRUST_ROOTS')]
+        private readonly string $extraTrustRoots,
+        private readonly UrlGeneratorInterface $urls,
     ) {
     }
 
     public function sign(PadesSignRequest $request, #[\SensitiveParameter] string $pin): string
     {
+        // B-LTA (ADR-016): our CRLs and the archive TSA key, or nothing is signed.
+        try {
+            $crls = array_map(base64_encode(...), $this->crl->allCurrent());
+            $archiveTsa = $this->archiveTsa->driverCredentials();
+        } catch (\Throwable $e) {
+            $this->auditFailure($e::class);
+
+            throw new SigningException(self::ARCHIVE_FAILED);
+        }
+
         $result = $this->runDriver([
             'module' => $this->modulePath,
             'pdf_b64' => base64_encode($request->pdfBytes),
@@ -69,6 +96,15 @@ final class PyHankoAdapter implements PadesSignerInterface
             'reason' => $request->reason,
             'location' => $request->location,
             'tsa_url' => $request->tsaUrl,
+            'ltv' => [
+                'trust_roots_pem' => $this->trustRootsPem(),
+                'crls_b64' => $crls,
+                // Only the classical TSA's chain needs fetching; ours is supplied above.
+                'fetch' => null !== $request->tsaUrl,
+                // Must match the URL CertificateIssuer writes into certificates.
+                'own_crl_prefix' => \dirname($this->urls->generate('app_crl', ['slug' => 'any'], UrlGeneratorInterface::ABSOLUTE_URL)).'/',
+            ],
+            'archive_tsa' => $archiveTsa,
             'appearance' => array_filter([
                 'signer_name' => $request->signerName,
                 'line1' => $request->appearanceLine1,
@@ -103,13 +139,32 @@ final class PyHankoAdapter implements PadesSignerInterface
                 throw new TokenPinRejectedException('The token rejected the PIN.');
             }
 
-            $this->auditLogger->log(
-                action: 'document.signing_failed',
-                payload: ['error' => $e->error],
-                severity: AuditSeverity::Critical,
-            );
+            $this->auditFailure($e->error);
 
             throw new SigningException(self::EXPLAINED[$e->error] ?? 'Document signing failed.');
         }
+    }
+
+    private function auditFailure(string $error): void
+    {
+        $this->auditLogger->log(
+            action: 'document.signing_failed',
+            payload: ['error' => $error, 'tsa' => $this->tsa->active()->label()],
+            severity: AuditSeverity::Critical,
+        );
+    }
+
+    /** Every provisioned suite's root (a document may carry both), plus a private TSA's if configured. */
+    private function trustRootsPem(): string
+    {
+        $pem = '' !== $this->extraTrustRoots && is_file($this->extraTrustRoots) ? (string) file_get_contents($this->extraTrustRoots) : '';
+        foreach ($this->algorithms->all() as $suite) {
+            $path = $this->credentials->caCertPath($suite);
+            if (is_file($path)) {
+                $pem .= file_get_contents($path);
+            }
+        }
+
+        return $pem;
     }
 }

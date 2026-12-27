@@ -39,7 +39,7 @@ final class TsaProviderRegistry
             ?? throw new DomainException(sprintf('Unknown TSA provider "%s".', $this->activeId));
     }
 
-    /** The active provider's endpoint, or null for no timestamp (PAdES-B-B). */
+    /** The active provider's endpoint, or null for no signature timestamp. */
     public function activeUrl(): ?string
     {
         return $this->active()->url();

@@ -13,9 +13,11 @@ use App\Certificate\Entity\Certificate;
 use App\Certificate\Repository\CertificateRepository;
 use App\Certificate\Service\CertificateIssuer;
 use App\Certificate\Service\PinGate;
+use App\Certificate\Service\CrlPublisher;
 use App\Certificate\Service\PinHasher;
 use App\Certificate\Service\Pkcs11TokenManager;
 use App\Certificate\Service\SuiteCredentials;
+use App\Certificate\Service\TimestampAuthority;
 use App\Core\Entity\User;
 use App\Core\Process\JsonDriver;
 use App\Core\Exception\DomainException;
@@ -46,6 +48,7 @@ use App\Tests\Functional\AuthWebTestCase;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Process\Process;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 /**
  * Delivery receipts (ADR-012): what gets sealed, when, and who can read it.
@@ -198,7 +201,7 @@ class DeliveryReceiptTest extends AuthWebTestCase
 
         // The seal is a real PAdES signature that chains to the Sigil CA - this
         // is the whole point of the receipt, so it is asserted, not assumed.
-        self::assertSame('INTACT TRUSTED', $this->validatePades($pdf, $this->projectDir()));
+        self::assertSame('INTACT TRUSTED mldsa65', $this->validatePades($pdf, $this->projectDir()));
     }
 
     /**
@@ -225,7 +228,11 @@ class DeliveryReceiptTest extends AuthWebTestCase
             (string) ($_ENV['SIGIL_SEAL_PIN'] ?? $_SERVER['SIGIL_SEAL_PIN']),
             new JsonDriver($projectDir.'/bin'),
             $credentials,
-            $c->get(PinHasher::class),
+                $c->get(PinHasher::class),
+            $c->get(CrlPublisher::class),
+            $c->get(TimestampAuthority::class),
+            $c->get(UrlGeneratorInterface::class),
+            (string) ($_ENV['SIGIL_TSA_PIN'] ?? $_SERVER['SIGIL_TSA_PIN']),
         );
         if (!$issuer->hasCa()) {
             $issuer->bootstrapCa();
@@ -245,7 +252,7 @@ class DeliveryReceiptTest extends AuthWebTestCase
         $sealed = $sealer->seal($pdf, 'Quantum-safe receipt');
 
         $caFile = $credentials->caCertPath(new MlDsa65());
-        self::assertSame('INTACT TRUSTED', $this->validatePades($sealed['bytes'], $projectDir, $caFile));
+        self::assertSame('INTACT TRUSTED mldsa65', $this->validatePades($sealed['bytes'], $projectDir, $caFile));
         self::assertStringContainsString('UNTRUSTED', $this->validatePades($sealed['bytes'], $projectDir), 'the classical CA does not vouch for it');
     }
 
@@ -262,6 +269,7 @@ class DeliveryReceiptTest extends AuthWebTestCase
 
         $script = <<<'PY'
             import sys
+            import pyhanko_certvalidator.asn1_types  # noqa: F401
             from pyhanko.keys import load_cert_from_pemder
             from pyhanko.pdf_utils.reader import PdfFileReader
             from pyhanko.sign.validation import validate_pdf_signature
@@ -269,9 +277,11 @@ class DeliveryReceiptTest extends AuthWebTestCase
             ca = load_cert_from_pemder(sys.argv[2])
             vc = ValidationContext(trust_roots=[ca])
             with open(sys.argv[1], "rb") as fh:
-                sig = PdfFileReader(fh).embedded_signatures[-1]
-                st = validate_pdf_signature(sig, vc)
-            print(("INTACT" if st.intact else "BROKEN"), ("TRUSTED" if st.trusted else "UNTRUSTED"))
+                r = PdfFileReader(fh)
+                st = validate_pdf_signature(r.embedded_regular_signatures[-1], vc)
+                # ADR-016: the seal is B-LTA too - the file ends with the ML-DSA archive timestamp.
+                archive = r.embedded_timestamp_signatures[-1].signer_info["signature_algorithm"]["algorithm"].native
+            print(("INTACT" if st.intact else "BROKEN"), ("TRUSTED" if st.trusted else "UNTRUSTED"), archive)
             PY;
 
         $process = new Process(['python3', '-c', $script, $pdfFile, $caFile ?? $projectDir.'/var/ca/ca.crt'], cwd: $projectDir);

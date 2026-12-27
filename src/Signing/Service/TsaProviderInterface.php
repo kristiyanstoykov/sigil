@@ -18,6 +18,9 @@ interface TsaProviderInterface
     /** Stable id selected by SIGIL_TSA_ACTIVE_BACKEND, e.g. "digicert", "freetsa", "none". */
     public function id(): string;
 
-    /** RFC-3161 TSA endpoint to timestamp with, or null for none (PAdES-B-B). */
+    /** Human name for logs and the audit trail ("DigiCert"); never shown in the signing error (ADR-016). */
+    public function label(): string;
+
+    /** RFC-3161 TSA endpoint to timestamp with, or null for no signature timestamp. */
     public function url(): ?string;
 }

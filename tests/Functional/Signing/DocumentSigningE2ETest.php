@@ -11,25 +11,32 @@ use App\Certificate\Algorithm\SignatureAlgorithmInterface;
 use App\Certificate\Algorithm\SignatureAlgorithmRegistry;
 use App\Certificate\Repository\CertificateRepository;
 use App\Certificate\Service\CertificateIssuer;
+use App\Certificate\Service\CrlPublisher;
 use App\Certificate\Service\PinHasher;
 use App\Certificate\Service\Pkcs11TokenManager;
 use App\Certificate\Service\SuiteCredentials;
+use App\Certificate\Service\TimestampAuthority;
 use App\Core\Process\JsonDriver;
 use App\Document\Enum\DocumentVersionKind;
 use App\Document\Service\DocumentDownloader;
 use App\Document\Service\DocumentUploader;
 use App\Signing\Service\DocumentSigner;
+use App\Signing\Exception\SigningException;
+use App\Signing\Service\PadesSignRequest;
+use App\Signing\Service\PadesSignerInterface;
 use App\Tests\Functional\AuthWebTestCase;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Process\Process;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 /**
  * The full signing chain end to end: upload → issue a real CA-signed cert in a
  * kryoptic token → sign the latest version with the real pyHanko/PKCS#11 driver
  * → assert a Signed DocumentVersion whose bytes are a valid PAdES that chains to
- * the Sigil CA. Requires an initialized CA (sigil:ca:init). Test env uses the
- * "none" TSA, so the signature is PAdES-B-B (no network).
+ * the Sigil CA. Requires an initialized CA (sigil:ca:init) and archive TSA
+ * (sigil:tsa:init). Test env uses the "none" TSA, so there is no signature
+ * timestamp (no network) - but the DSS and the ML-DSA archive timestamp are real.
  */
 class DocumentSigningE2ETest extends AuthWebTestCase
 {
@@ -76,6 +83,8 @@ class DocumentSigningE2ETest extends AuthWebTestCase
 
         // It is a real PAdES signature that chains to the Sigil CA.
         self::assertSame('INTACT TRUSTED', $this->validatePades($signedBytes, $projectDir));
+        // ADR-016: then the DSS (both suites' CRLs) and the ML-DSA archive timestamp over all of it.
+        self::assertSame('TRUSTED mldsa65 ENTIRE_FILE CRLS=2', $this->validateArchiveTimestamp($signedBytes, $projectDir));
     }
 
     /**
@@ -122,9 +131,10 @@ class DocumentSigningE2ETest extends AuthWebTestCase
 
         self::assertSame(DocumentVersionKind::Signed, $signedVersion->getKind());
         $signedBytes = $container->get(DocumentDownloader::class)->download($signedVersion, $user);
-        // A hybrid-reference file needs a non-strict reader on the way out too,
-        // and the signature still has to cover the whole file.
-        self::assertSame('INTACT TRUSTED ENTIRE_FILE', $this->validatePades($signedBytes, $projectDir, strict: false));
+        // A hybrid-reference file needs a non-strict reader on the way out too. The
+        // signature covers its whole revision; the archive timestamp covers the rest.
+        self::assertSame('INTACT TRUSTED ENTIRE_REVISION', $this->validatePades($signedBytes, $projectDir, strict: false));
+        self::assertStringStartsWith('TRUSTED mldsa65 ENTIRE_FILE', $this->validateArchiveTimestamp($signedBytes, $projectDir, strict: false));
     }
 
     /**
@@ -160,6 +170,35 @@ class DocumentSigningE2ETest extends AuthWebTestCase
         self::assertSame('INTACT TRUSTED mldsa65', $this->validatePades($signedBytes, $projectDir, withAlgorithm: true, caFile: $caFile));
         // The classical CA must not vouch for it: the chains are separate on purpose.
         self::assertStringContainsString('UNTRUSTED', $this->validatePades($signedBytes, $projectDir, withAlgorithm: true));
+        self::assertStringStartsWith('TRUSTED mldsa65 ENTIRE_FILE', $this->validateArchiveTimestamp($signedBytes, $projectDir));
+    }
+
+    /** ADR-016: a classical TSA that does not answer fails the whole signing, with a message that says so. */
+    public function testAnUnreachableTimestampServiceSignsNothingAndSaysSo(): void
+    {
+        $container = static::getContainer();
+        $projectDir = (string) $container->getParameter('kernel.project_dir');
+        $user = $this->createUser($this->uniqueEmail('e2e-tsa-down'));
+        $certificate = $container->get(CertificateIssuer::class)->issueForUser($user, self::PIN);
+        $this->tokensToCleanUp[] = $certificate->getTokenLabel();
+
+        $request = new PadesSignRequest(
+            pdfBytes: (string) file_get_contents($projectDir.'/tests/Fixtures/blank.pdf'),
+            tokenLabel: $certificate->getTokenLabel(),
+            keyLabel: $certificate->getKeyLabel(),
+            signingCertPem: $certificate->getCertificatePem(),
+            caChainPem: (string) file_get_contents($projectDir.'/var/ca/ca.crt'),
+            signerName: 'NOBODY',
+            algorithmId: $certificate->getAlgorithmId(),
+            tsaUrl: 'http://127.0.0.1:9/', // discard port: nothing listens
+        );
+
+        try {
+            $container->get(PadesSignerInterface::class)->sign($request, self::PIN);
+            self::fail('Signing without its timestamp must not succeed.');
+        } catch (SigningException $e) {
+            self::assertSame('The timestamp service did not respond. Nothing was signed. Please try again in a few minutes.', $e->getMessage());
+        }
     }
 
     /** A CertificateIssuer whose active suite is $active, everything else from the container. */
@@ -180,7 +219,11 @@ class DocumentSigningE2ETest extends AuthWebTestCase
             (string) ($_ENV['SIGIL_SEAL_PIN'] ?? $_SERVER['SIGIL_SEAL_PIN']),
             new JsonDriver($projectDir.'/bin'),
             new SuiteCredentials($projectDir.'/var/ca'),
-        $c->get(PinHasher::class),
+            $c->get(PinHasher::class),
+            $c->get(CrlPublisher::class),
+            $c->get(TimestampAuthority::class),
+            $c->get(UrlGeneratorInterface::class),
+            (string) ($_ENV['SIGIL_TSA_PIN'] ?? $_SERVER['SIGIL_TSA_PIN']),
         );
     }
 
@@ -204,7 +247,7 @@ class DocumentSigningE2ETest extends AuthWebTestCase
             ca = load_cert_from_pemder(sys.argv[2])
             vc = ValidationContext(trust_roots=[ca])
             with open(sys.argv[1], "rb") as fh:
-                sig = PdfFileReader(fh, strict=sys.argv[3] == "1").embedded_signatures[-1]
+                sig = PdfFileReader(fh, strict=sys.argv[3] == "1").embedded_regular_signatures[-1]
                 st = validate_pdf_signature(sig, vc)
             out = [("INTACT" if st.intact else "BROKEN"), ("TRUSTED" if st.trusted else "UNTRUSTED")]
             if sys.argv[3] != "1":
@@ -222,5 +265,34 @@ class DocumentSigningE2ETest extends AuthWebTestCase
         @unlink($pdfFile);
 
         return trim($process->getOutput());
+    }
+
+    /** The last document timestamp, against the ML-DSA CA: trust, algorithm, coverage, CRLs in the DSS. */
+    private function validateArchiveTimestamp(string $pdfBytes, string $projectDir, bool $strict = true): string
+    {
+        $pdfFile = (string) tempnam(sys_get_temp_dir(), 'sigil-lta-');
+        file_put_contents($pdfFile, $pdfBytes);
+
+        $script = <<<'PY'
+            import sys
+            import pyhanko_certvalidator.asn1_types  # noqa: F401
+            from pyhanko.keys import load_cert_from_pemder
+            from pyhanko.pdf_utils.reader import PdfFileReader
+            from pyhanko.sign.validation import validate_pdf_timestamp
+            from pyhanko_certvalidator import ValidationContext
+            with open(sys.argv[1], "rb") as fh:
+                r = PdfFileReader(fh, strict=sys.argv[3] == "1")
+                ts = r.embedded_timestamp_signatures[-1]
+                st = validate_pdf_timestamp(ts, validation_context=ValidationContext(trust_roots=[load_cert_from_pemder(sys.argv[2])]))
+                print("TRUSTED" if st.trusted else "UNTRUSTED", ts.signer_info["signature_algorithm"]["algorithm"].native,
+                      st.coverage.name, "CRLS=%d" % len(r.root["/DSS"].get("/CRLs", [])))
+            PY;
+
+        $caFile = (new SuiteCredentials($projectDir.'/var/ca'))->caCertPath(new MlDsa65());
+        $process = new Process(['python3', '-c', $script, $pdfFile, $caFile, $strict ? '1' : '0'], cwd: $projectDir);
+        $process->run();
+        @unlink($pdfFile);
+
+        return trim($process->getOutput().$process->getErrorOutput());
     }
 }

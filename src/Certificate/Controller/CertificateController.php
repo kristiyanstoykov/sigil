@@ -16,6 +16,7 @@ use App\Certificate\Form\UnlockCertificateForm;
 use App\Certificate\Repository\CertificateRepository;
 use App\Certificate\Security\CertificateVoter;
 use App\Certificate\Service\CertificateIssuer;
+use App\Certificate\Service\CrlPublisher;
 use App\Certificate\Service\PinGate;
 use App\Certificate\Service\PinHasher;
 use App\Certificate\Service\Pkcs11TokenManager;
@@ -43,6 +44,7 @@ class CertificateController extends AbstractController
         private readonly CurrentUser $currentUser,
         private readonly CertificateRepository $certificates,
         private readonly PinGate $pinGate,
+        private readonly CrlPublisher $crl,
     ) {
     }
 
@@ -282,6 +284,7 @@ class CertificateController extends AbstractController
         $until = $this->utcNow($clock)->modify(sprintf('+%d hours', Certificate::HOLD_HOURS));
         $certificate->hold($until);
         $em->flush();
+        $this->crl->republishFor($certificate);
 
         $auditLogger->log(
             action: 'certificate.held',
@@ -330,6 +333,7 @@ class CertificateController extends AbstractController
 
         $certificate->releaseHold();
         $em->flush();
+        $this->crl->republishFor($certificate);
 
         // Warning like certificate.unlocked: signing capability was re-enabled.
         $auditLogger->log(

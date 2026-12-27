@@ -19,6 +19,11 @@ final class FreeTsaProvider implements TsaProviderInterface
     ) {
     }
 
+    public function label(): string
+    {
+        return 'FreeTSA';
+    }
+
     public function id(): string
     {
         return 'freetsa';

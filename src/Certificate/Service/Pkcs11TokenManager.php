@@ -184,6 +184,19 @@ class Pkcs11TokenManager
         $this->slots('remove', $tokenLabel);
     }
 
+    /**
+     * Labels of every listed token (bin/kryoptic_slots.py list).
+     *
+     * @return list<string>
+     */
+    public function tokenLabels(): array
+    {
+        /** @var array<string, int> $slots */
+        $slots = json_decode($this->slots('list', ''), true, flags: \JSON_THROW_ON_ERROR);
+
+        return array_map('strval', array_keys($slots));
+    }
+
     public function tokenExists(string $tokenLabel): bool
     {
         $process = new Process([

@@ -28,6 +28,26 @@ class CertificateRepository extends ServiceEntityRepository
         return $this->findBy(['user' => $user], ['createdAt' => 'DESC']);
     }
 
+    /**
+     * What a suite's CRL lists: revoked or held, and not yet expired.
+     *
+     * @return list<Certificate>
+     */
+    public function findForRevocationList(string $algorithmId, \DateTimeImmutable $now): array
+    {
+        /** @var list<Certificate> $rows */
+        $rows = $this->createQueryBuilder('c')
+            ->where('c.algorithmId = :algorithm')
+            ->andWhere('c.notAfter > :now')
+            ->andWhere('c.revokedAt IS NOT NULL OR c.heldUntil > :now')
+            ->setParameter('algorithm', $algorithmId)
+            ->setParameter('now', $now)
+            ->getQuery()
+            ->getResult();
+
+        return $rows;
+    }
+
     public function countActiveForUser(User $user): int
     {
         return $this->count(['user' => $user, 'status' => [CertificateStatus::Active, CertificateStatus::Locked]]);

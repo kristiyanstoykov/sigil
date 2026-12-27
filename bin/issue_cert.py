@@ -9,8 +9,8 @@ never disk.
 
 Request:
 {
-  "mode": "ca-selfsign" | "issue",
-  "profile": "ca" | "signer" | "seal",   // optional, defaults from mode
+  "mode": "ca-selfsign" | "issue" | "crl",
+  "profile": "ca" | "signer" | "seal" | "tsa",   // optional, defaults from mode
   "module": "/usr/lib/libkryoptic_pkcs11.so",
   "signer": {"token_label": "...", "key_label": "...", "pin": "..."},
   "subject": {"common_name": "...", "organization_name": "...",
@@ -21,12 +21,20 @@ Request:
                                           // read off the key itself when absent
   // mode=issue only:
   "issuer_cert_pem": "-----BEGIN CERTIFICATE-----...",
-  "subject_pubkey": {"token_label": "...", "key_label": "..."}
+  "subject_pubkey": {"token_label": "...", "key_label": "..."},
+  "crl_url": "https://.../crl/<slug>.crl"   // optional: CRL distribution point
 }
 
 Response: {"ok": true, "certificate_pem": "...", "serial_number": "...",
            "subject_dn": "...", "not_before": "...", "not_after": "..."}
 or        {"ok": false, "error": "..."}
+
+mode=crl signs an RFC 5280 v2 CRL with the CA key instead (signer = the CA):
+{"mode": "crl", "module": "...", "signer": {...}, "issuer_cert_pem": "...",
+ "crl_number": 1764331200, "next_update_days": 7,
+ "revoked": [{"serial": "<hex>", "revoked_at": "<ISO 8601>",
+              "reason": "cessation_of_operation" | "certificate_hold" | null}]}
+-> {"ok": true, "crl_b64": "<DER>"}
 
 Both suites come from PHP (SignatureAlgorithmInterface::toDriverSpec, ADR-014)
 and nothing here is hard-coded to one: the subject spec shapes the
@@ -36,6 +44,7 @@ signed - prehash (digest here, raw CKM_ECDSA in the token) or pure (the token
 signs the whole TBS DER, CKM_ML_DSA). Feeding ML-DSA a digest would sign the
 wrong bytes, so the mode is never inferred from the key.
 """
+import base64
 import datetime
 import hashlib
 import json
@@ -48,6 +57,7 @@ from pkcs11.util.ec import encode_ecdsa_signature
 from asn1crypto import algos, core, keys, pem, x509
 # Registers the ML-DSA OIDs (RFC 9881/9882) in asn1crypto's maps; 1.5.x lacks them.
 import pyhanko_certvalidator.asn1_types  # noqa: F401
+from asn1crypto import crl as acrl
 
 from sigil_pkcs11 import find_token
 
@@ -67,6 +77,8 @@ KEY_USAGE = {
     "ca": {"key_cert_sign", "crl_sign"},
     "signer": {"digital_signature", "non_repudiation"},
     "seal": {"digital_signature", "non_repudiation"},
+    # RFC 3161 2.3: a TSA certificate carries exactly the timeStamping EKU, critical.
+    "tsa": {"digital_signature"},
 }
 
 
@@ -142,9 +154,51 @@ def sign_tbs(key, tbs_der: bytes, spec: dict) -> bytes:
     return key.sign(tbs_der, mechanism=Mechanism.ML_DSA)
 
 
+def issue_crl(req: dict) -> None:
+    """Sign a v2 CRL in the CA's token. The issuer name comes off the CA certificate."""
+    _, _, issuer_der = pem.unarmor(req["issuer_cert_pem"].encode())
+    issuer_name = x509.Certificate.load(issuer_der)["tbs_certificate"]["subject"]
+    now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+
+    entries = []
+    for item in req["revoked"]:
+        entry = {"user_certificate": int(item["serial"], 16),
+                 "revocation_date": x509.Time({"utc_time": datetime.datetime.fromisoformat(item["revoked_at"])})}
+        # RFC 5280 5.3.1: omit the reason rather than say "unspecified".
+        if item.get("reason"):
+            entry["crl_entry_extensions"] = [{"extn_id": "crl_reason", "extn_value": item["reason"]}]
+        entries.append(entry)
+
+    lib = pkcs11.lib(req["module"])
+    signer = req["signer"]
+    with find_token(lib, signer["token_label"]).open(user_pin=signer["pin"]) as session:
+        key = session.get_key(object_class=ObjectClass.PRIVATE_KEY, label=signer["key_label"])
+        spec = spec_from_key(key)
+        sig_algo = algos.SignedDigestAlgorithm({"algorithm": spec["signature_algorithm"]})
+        # shortcut: no authorityKeyIdentifier (our certificates carry no key identifiers
+        # either; verifiers match the CRL by issuer name), add both together if a verifier asks.
+        tbs = acrl.TbsCertList({
+            "version": "v2",
+            "signature": sig_algo,
+            "issuer": issuer_name,
+            "this_update": x509.Time({"utc_time": now}),
+            "next_update": x509.Time({"utc_time": now + datetime.timedelta(days=int(req["next_update_days"]))}),
+            "revoked_certificates": entries or None,
+            "crl_extensions": [{"extn_id": "crl_number", "extn_value": int(req["crl_number"])}],
+        })
+        signature = sign_tbs(key, tbs.dump(), spec)
+
+    crl = acrl.CertificateList({"tbs_cert_list": tbs, "signature_algorithm": sig_algo,
+                                "signature": core.OctetBitString(signature)})
+    json.dump({"ok": True, "crl_b64": base64.b64encode(crl.dump()).decode()}, sys.stdout)
+
+
 def main() -> None:
     req = json.load(sys.stdin)
     mode = req["mode"]
+    if mode == "crl":
+        issue_crl(req)
+        return
     is_ca = mode == "ca-selfsign"
     if mode not in ("ca-selfsign", "issue"):
         fail(f"unknown mode {mode!r}")
@@ -197,6 +251,13 @@ def main() -> None:
             {"extn_id": "key_usage", "critical": True,
              "extn_value": x509.KeyUsage(KEY_USAGE[profile])},
         ]
+        if profile == "tsa":
+            extensions.append({"extn_id": "extended_key_usage", "critical": True,
+                               "extn_value": ["time_stamping"]})
+        if req.get("crl_url"):
+            extensions.append({"extn_id": "crl_distribution_points", "critical": False, "extn_value": [
+                {"distribution_point": {"full_name": [
+                    x509.GeneralName(name="uniform_resource_identifier", value=req["crl_url"])]}}]})
 
         tbs = x509.TbsCertificate({
             "version": "v3",

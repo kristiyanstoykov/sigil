@@ -48,6 +48,12 @@ final class SuiteCredentials
         return sprintf('%s/seal%s.crt', $this->dir, $this->suffix($suite));
     }
 
+    /** One archive-TSA certificate per token generation (ADR-016). */
+    public function tsaCertPath(string $tokenLabel): string
+    {
+        return sprintf('%s/%s.crt', $this->dir, $tokenLabel);
+    }
+
     private function suffix(SignatureAlgorithmInterface $suite): string
     {
         return self::LEGACY_SUFFIX[$suite->id()] ?? '-'.$suite->slug();
