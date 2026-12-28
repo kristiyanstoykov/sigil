@@ -48,7 +48,7 @@ final class SigningRequestRepository extends ServiceEntityRepository
         return $this->createQueryBuilder('r')
             ->andWhere('r.document = :document')
             ->setParameter('document', $document)
-            ->orderBy('r.createdAt', 'ASC')
+            ->orderBy('r.createdAt', \SortDirection::Ascending)
             ->getQuery()
             ->getResult();
     }
@@ -67,7 +67,7 @@ final class SigningRequestRepository extends ServiceEntityRepository
             ->andWhere('r.status = :pending')
             ->setParameter('user', $user)
             ->setParameter('pending', SigningRequestStatus::Pending)
-            ->orderBy('r.createdAt', 'DESC')
+            ->orderBy('r.createdAt', \SortDirection::Descending)
             ->getQuery()
             ->getResult();
     }
@@ -84,7 +84,7 @@ final class SigningRequestRepository extends ServiceEntityRepository
             ->andWhere('r.status = :pending')
             ->setParameter('user', $user)
             ->setParameter('pending', SigningRequestStatus::Pending)
-            ->orderBy('r.createdAt', 'DESC')
+            ->orderBy('r.createdAt', \SortDirection::Descending)
             ->getQuery()
             ->getResult();
     }
@@ -108,7 +108,7 @@ final class SigningRequestRepository extends ServiceEntityRepository
             ->setParameter('user', $user)
             ->setParameter('pending', SigningRequestStatus::Pending)
             ->groupBy('r.id')
-            ->orderBy('r.closedAt', 'DESC')
+            ->orderBy('r.closedAt', \SortDirection::Descending)
             ->getQuery()
             ->getResult();
     }
@@ -125,7 +125,7 @@ final class SigningRequestRepository extends ServiceEntityRepository
             ->andWhere('r.deadline < :now')
             ->setParameter('pending', SigningRequestStatus::Pending)
             ->setParameter('now', $now)
-            ->orderBy('r.deadline', 'ASC')
+            ->orderBy('r.deadline', \SortDirection::Ascending)
             ->getQuery()
             ->getResult();
     }

@@ -31,7 +31,7 @@ final class DeliveryRepository extends ServiceEntityRepository
         return $this->createQueryBuilder('d')
             ->andWhere('d.document = :document')
             ->setParameter('document', $document)
-            ->orderBy('d.createdAt', 'DESC')
+            ->orderBy('d.createdAt', \SortDirection::Descending)
             ->getQuery()
             ->getResult();
     }
@@ -47,7 +47,7 @@ final class DeliveryRepository extends ServiceEntityRepository
             ->join('d.recipients', 'r')
             ->andWhere('r.user = :user')
             ->setParameter('user', $user)
-            ->orderBy('d.createdAt', 'DESC')
+            ->orderBy('d.createdAt', \SortDirection::Descending)
             ->getQuery()
             ->getResult();
     }

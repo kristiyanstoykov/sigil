@@ -30,7 +30,7 @@ final class DocumentRepository extends ServiceEntityRepository
         return $this->createQueryBuilder('d')
             ->andWhere('d.owner = :owner')
             ->setParameter('owner', $owner)
-            ->orderBy('d.createdAt', 'DESC')
+            ->orderBy('d.createdAt', \SortDirection::Descending)
             ->getQuery()
             ->getResult();
     }
@@ -52,7 +52,7 @@ final class DocumentRepository extends ServiceEntityRepository
             ->andWhere('d.owner = :user OR g.id IS NOT NULL')
             ->setParameter('user', $user)
             ->groupBy('d.id')
-            ->orderBy('d.createdAt', 'DESC')
+            ->orderBy('d.createdAt', \SortDirection::Descending)
             ->getQuery()
             ->getResult();
     }
@@ -75,7 +75,7 @@ final class DocumentRepository extends ServiceEntityRepository
             ->andWhere('d.owner != :user')
             ->setParameter('user', $user)
             ->groupBy('d.id')
-            ->orderBy('d.createdAt', 'DESC')
+            ->orderBy('d.createdAt', \SortDirection::Descending)
             ->getQuery()
             ->getResult();
     }

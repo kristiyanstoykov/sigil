@@ -81,7 +81,7 @@ class AuditLogEntryRepository extends ServiceEntityRepository
             ->andWhere('e.subjectId = :id')
             ->setParameter('type', $subjectType)
             ->setParameter('id', $subjectId)
-            ->orderBy('e.sequence', 'ASC')
+            ->orderBy('e.sequence', \SortDirection::Ascending)
             ->getQuery()
             ->getResult();
     }
@@ -100,7 +100,7 @@ class AuditLogEntryRepository extends ServiceEntityRepository
         $qb = $this->createQueryBuilder('e')
             ->andWhere('e.actorId = :actor')
             ->setParameter('actor', $actor->getId(), 'uuid')
-            ->orderBy('e.sequence', 'DESC')
+            ->orderBy('e.sequence', \SortDirection::Descending)
             ->setMaxResults($limit);
 
         if ([] !== $actions) {
@@ -126,7 +126,7 @@ class AuditLogEntryRepository extends ServiceEntityRepository
     public function findVisibleTo(User $user, array $documentIds, array $certificateIds, array $actions, ?AuditSeverity $severity, int $limit, int $offset): array
     {
         $qb = $this->visibleTo($user, $documentIds, $certificateIds, $actions, $severity)
-            ->orderBy('e.sequence', 'DESC')
+            ->orderBy('e.sequence', \SortDirection::Descending)
             ->setMaxResults($limit)
             ->setFirstResult($offset);
 
@@ -218,7 +218,7 @@ class AuditLogEntryRepository extends ServiceEntityRepository
     public function iterateChain(): iterable
     {
         return $this->createQueryBuilder('e')
-            ->orderBy('e.sequence', 'ASC')
+            ->orderBy('e.sequence', \SortDirection::Ascending)
             ->getQuery()
             ->toIterable();
     }

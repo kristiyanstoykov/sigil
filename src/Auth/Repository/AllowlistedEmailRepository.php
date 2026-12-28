@@ -29,8 +29,8 @@ class AllowlistedEmailRepository extends ServiceEntityRepository
     {
         /** @var list<AllowlistedEmail> */
         return $this->createQueryBuilder('a')
-            ->orderBy('a.createdAt', 'DESC')
-            ->addOrderBy('a.email', 'ASC')
+            ->orderBy('a.createdAt', \SortDirection::Descending)
+            ->addOrderBy('a.email', \SortDirection::Ascending)
             ->setMaxResults($limit)
             ->setFirstResult($offset)
             ->getQuery()

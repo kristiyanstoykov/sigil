@@ -31,7 +31,7 @@ final class ArchivedUserKeyRepository extends ServiceEntityRepository
         return $this->createQueryBuilder('k')
             ->andWhere('k.retainUntil <= :now')
             ->setParameter('now', $now)
-            ->orderBy('k.retainUntil', 'ASC')
+            ->orderBy('k.retainUntil', \SortDirection::Ascending)
             ->getQuery()
             ->getResult();
     }
