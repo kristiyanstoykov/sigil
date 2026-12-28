@@ -26,6 +26,7 @@ final class SiteTest extends AuthWebTestCase
 
             self::assertResponseIsSuccessful();
             self::assertSelectorTextContains('h1', $title);
+            self::assertSelectorTextContains('article', "master's thesis project");
         }
     }
 

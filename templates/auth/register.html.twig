@@ -52,7 +52,10 @@
     </button>
 
     <p class="text-xs text-center text-theme-secondarytextcolor">
-        By creating an account, you agree to Sigil's Terms of Service and Privacy Policy.
+        By creating an account, you agree to Sigil's
+        <a href="{{ path('app_terms') }}" target="_blank" class="font-semibold text-primary-500 hover:underline">Terms of use</a>
+        and
+        <a href="{{ path('app_privacy') }}" target="_blank" class="font-semibold text-primary-500 hover:underline">Privacy policy</a>.
     </p>
 
     {{ form_end(form) }}

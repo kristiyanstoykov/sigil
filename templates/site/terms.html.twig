@@ -1,0 +1,13 @@
+{% extends 'site/legal.html.twig' %}
+{% import 'site/legal.html.twig' as legal %}
+
+{% set title = 'Terms of use' %}
+{% set updated = '28 December 2026' %}
+
+{% block legal_text %}
+{{ legal.clause('About Sigil', "Sigil is a master's thesis project in cybersecurity at the Technical University of Sofia, Bulgaria. It is not a commercial service.") }}
+{{ legal.clause('Access', 'Sigil is invitation only. By creating an account, you accept these terms and the privacy policy.') }}
+{{ legal.clause('Signatures', 'Signatures made with Sigil are cryptographically valid. New signing keys currently use ML-DSA, the post-quantum signature algorithm standardised by NIST and designed to resist attacks by quantum computers.') }}
+{{ legal.clause('Your documents', 'Your documents stay yours. Upload only files you have the right to use. If a signature request expires before anyone signs, its document is deleted.') }}
+{{ legal.clause('Abuse', 'Accounts that misuse Sigil may be suspended.') }}
+{% endblock %}
