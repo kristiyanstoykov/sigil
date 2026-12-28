@@ -45,8 +45,8 @@ services:
       MINIO_BUCKET: sigil-documents
       MINIO_ACCESS_KEY: sigil
       MINIO_SECRET_KEY: sigil_minio_dev
-      # AWS_* (real S3) are provided via .env.local when you want to test AWS,
-      # then flip SIGIL_STORAGE_ACTIVE_BACKEND=aws. Never commit real creds.
+      # S3_* (hosted store, Cloudflare R2) come from .env.local, with
+      # SIGIL_STORAGE_ACTIVE_BACKEND=s3. Never commit real creds.
     depends_on:
       db:
         condition: service_healthy
@@ -139,7 +139,7 @@ services:
         cookie_name mercure_access_token
 
   # Opt-in S3-compatible store for offline dev: `docker compose --profile minio up`
-  # with SIGIL_STORAGE_ACTIVE_BACKEND=minio. Off by default - AWS S3 is the
+  # with SIGIL_STORAGE_ACTIVE_BACKEND=minio. Off by default - R2 is the
   # backend in use - and absent in prod. Documents written while it was active
   # stay readable only while it runs (reads route by the backend in the key).
   minio:

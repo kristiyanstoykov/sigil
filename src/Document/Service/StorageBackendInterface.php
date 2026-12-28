@@ -8,7 +8,7 @@ use Symfony\Component\DependencyInjection\Attribute\AutoconfigureTag;
 
 /**
  * One concrete object-storage backend (ADR-009): local filesystem, MinIO, or
- * AWS S3. Each is identified by a stable id that gets stamped into every
+ * a hosted S3-compatible store. Each is identified by a stable id that gets stamped into every
  * storage key it writes, so the router can send a read back to the backend that
  * actually holds the object. Adding a backend = adding a tagged service.
  *
@@ -18,7 +18,7 @@ use Symfony\Component\DependencyInjection\Attribute\AutoconfigureTag;
 #[AutoconfigureTag('app.storage_backend')]
 interface StorageBackendInterface
 {
-    /** Stable id stamped into storage keys, e.g. "local", "minio", "aws". Never reuse. */
+    /** Stable id stamped into storage keys, e.g. "local", "minio", "s3". Never reuse. */
     public function id(): string;
 
     public function put(string $objectKey, string $ciphertext): void;

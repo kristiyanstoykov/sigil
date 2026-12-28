@@ -14,13 +14,13 @@ use PHPUnit\Framework\TestCase;
 final class RoutingDocumentStorageTest extends TestCase
 {
     private InMemoryBackend $minio;
-    private InMemoryBackend $aws;
+    private InMemoryBackend $s3;
 
     private function router(string $activeId): RoutingDocumentStorage
     {
         $this->minio = new InMemoryBackend('minio');
-        $this->aws = new InMemoryBackend('aws');
-        $registry = new StorageBackendRegistry([$this->minio, $this->aws], $activeId);
+        $this->s3 = new InMemoryBackend('s3');
+        $registry = new StorageBackendRegistry([$this->minio, $this->s3], $activeId);
 
         return new RoutingDocumentStorage($registry, new StorageKeyGenerator());
     }
@@ -33,7 +33,7 @@ final class RoutingDocumentStorageTest extends TestCase
 
         self::assertStringStartsWith('minio:', $key);
         self::assertCount(1, $this->minio->objects);
-        self::assertCount(0, $this->aws->objects);
+        self::assertCount(0, $this->s3->objects);
         self::assertSame('ciphertext', $router->retrieve($key));
     }
 
@@ -43,16 +43,16 @@ final class RoutingDocumentStorageTest extends TestCase
         $router = $this->router('minio');
         $minioKey = $router->store('on-minio');
 
-        // ...then a new router with aws active must still read the minio object.
-        $registry = new StorageBackendRegistry([$this->minio, $this->aws], 'aws');
+        // ...then a new router with s3 active must still read the minio object.
+        $registry = new StorageBackendRegistry([$this->minio, $this->s3], 's3');
         $switched = new RoutingDocumentStorage($registry, new StorageKeyGenerator());
 
         self::assertSame('on-minio', $switched->retrieve($minioKey));
 
-        // And a new write now lands on aws.
-        $awsKey = $switched->store('on-aws');
-        self::assertStringStartsWith('aws:', $awsKey);
-        self::assertSame('on-aws', $switched->retrieve($awsKey));
+        // And a new write now lands on s3.
+        $s3Key = $switched->store('on-s3');
+        self::assertStringStartsWith('s3:', $s3Key);
+        self::assertSame('on-s3', $switched->retrieve($s3Key));
     }
 
     public function testDeleteAndExistsRouteByStamp(): void
