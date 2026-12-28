@@ -23,18 +23,12 @@ class SiteController extends AbstractController
     #[Route('/privacy', name: 'app_privacy', methods: ['GET'])]
     public function privacy(): Response
     {
-        return $this->render('site/legal.html.twig', [
-            'title' => 'Privacy policy',
-            'icon' => 'ti-lock',
-        ]);
+        return $this->render('site/privacy.html.twig');
     }
 
     #[Route('/terms', name: 'app_terms', methods: ['GET'])]
     public function terms(): Response
     {
-        return $this->render('site/legal.html.twig', [
-            'title' => 'Terms of use',
-            'icon' => 'ti-file-text',
-        ]);
+        return $this->render('site/terms.html.twig');
     }
 }

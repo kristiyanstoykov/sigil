@@ -1,0 +1,14 @@
+{% extends 'site/legal.html.twig' %}
+{% import 'site/legal.html.twig' as legal %}
+
+{% set title = 'Privacy policy' %}
+{% set updated = '28 December 2026' %}
+
+{% block legal_text %}
+{{ legal.clause('About Sigil', "Sigil is a master's thesis project in cybersecurity at the Technical University of Sofia, Bulgaria. It is not a commercial service.") }}
+{{ legal.clause('What we store', 'Your name, email address, and company and position if you add them. Your documents, certificates and signatures, and a log of actions, which can include email addresses and document titles. Documents are stored encrypted.') }}
+{{ legal.clause('Why', 'Only to run Sigil: signing, delivering and proving what happened to a document. No advertising, no tracking, and no selling of data.') }}
+{{ legal.clause('Who sees it', 'People you send a document to can see it, along with your name and email address. Hetzner hosts the server, Cloudflare stores the encrypted files, and Brevo sends the emails. DigiCert timestamps signatures and receives only a hash, never the document.') }}
+{{ legal.clause('Cookies', 'Only the ones needed to sign in and receive live notifications.') }}
+{{ legal.clause('Deleting your account', 'You can download your documents or delete your account at any time. Signed and delivered documents are kept for 10 years as evidence, then erased. The action log is kept.') }}
+{% endblock %}

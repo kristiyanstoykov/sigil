@@ -4,7 +4,7 @@
 #}
 {% extends 'base.html.twig' %}
 
-{% block body_class %}site-page bg-primary-950{% endblock %}
+{% block body_class %}site-page flex min-h-dvh flex-col bg-primary-950{% endblock %}
 
 {% block body %}
 <header class="sticky top-0 z-50 border-b border-white/10 bg-primary-950/90 backdrop-blur-sm">
@@ -36,20 +36,23 @@
     </div>
 </header>
 
-<main>
+<main class="flex grow flex-col">
     {% block site_content %}{% endblock %}
 </main>
 
-<footer class="border-t border-theme-border bg-white">
-    <div class="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-4 px-4 py-7 sm:px-6">
-        <div class="flex items-center gap-3">
-            <img src="{{ asset('images/sigil-blue-900.svg') }}" alt="Sigil" class="h-6 w-auto">
-            <p class="mb-0 text-sm text-theme-secondarytextcolor">&copy; {{ 'now'|date('Y') }} Sigil &middot; Signum Veritatis</p>
+{# Phones: a centred column (mark, links, copyright). From sm: copyright, mark, links in one row. #}
+<footer class="border-t border-theme-border bg-white text-sm text-theme-secondarytextcolor">
+    <div class="mx-auto flex max-w-[1200px] flex-col items-center px-4 pt-6 pb-6 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:px-6">
+        <div class="flex flex-col items-center text-center sm:col-start-2 sm:row-start-1">
+            <img src="{{ asset('images/sigil-blue-900.svg') }}" alt="" class="h-14 w-auto">
+            <p class="mb-0 text-base font-bold leading-5 text-theme-headings">Sigil</p>
+            <p class="mb-0 mt-1 whitespace-nowrap ps-[0.16em] font-mono text-[11px] uppercase leading-4 tracking-[0.16em]">Signum Veritatis</p>
         </div>
-        <nav aria-label="Legal" class="flex gap-2">
-            <a href="{{ path('app_privacy') }}" class="px-3 py-2.5 text-sm text-theme-secondarytextcolor hover:text-primary-500">Privacy policy</a>
-            <a href="{{ path('app_terms') }}" class="px-3 py-2.5 text-sm text-theme-secondarytextcolor hover:text-primary-500">Terms of use</a>
+        <nav aria-label="Legal" class="mt-5 flex justify-center gap-x-8 sm:col-start-3 sm:row-start-1 sm:mt-0 sm:justify-end">
+            <a href="{{ path('app_privacy') }}" class="-mx-2 inline-flex min-h-11 items-center rounded-lg px-2 font-medium text-theme-secondarytextcolor underline-offset-4 transition-colors hover:text-primary-600 hover:underline focus-visible:outline-2 focus-visible:outline-primary-600">Privacy policy</a>
+            <a href="{{ path('app_terms') }}" class="-mx-2 inline-flex min-h-11 items-center rounded-lg px-2 font-medium text-theme-secondarytextcolor underline-offset-4 transition-colors hover:text-primary-600 hover:underline focus-visible:outline-2 focus-visible:outline-primary-600">Terms of use</a>
         </nav>
+        <p class="mb-0 mt-2 whitespace-nowrap sm:col-start-1 sm:row-start-1 sm:mt-0">&copy; {{ 'now'|date('Y') }} Sigil</p>
     </div>
 </footer>
 {% endblock %}

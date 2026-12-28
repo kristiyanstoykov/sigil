@@ -19,9 +19,11 @@ final class RegistrationFlowTest extends AuthWebTestCase
         $crawler = $this->client->request('GET', '/register');
         self::assertResponseIsSuccessful();
         self::assertStringContainsString(
-            "By creating an account, you agree to Sigil's Terms of Service and Privacy Policy.",
+            "By creating an account, you agree to Sigil's Terms of use and Privacy policy.",
             $crawler->filter('form')->text(),
         );
+        self::assertSelectorExists('form a[href="/terms"]');
+        self::assertSelectorExists('form a[href="/privacy"]');
 
         $form = $crawler->filter('form')->form([
             'registration_form[firstName]' => 'Ana',

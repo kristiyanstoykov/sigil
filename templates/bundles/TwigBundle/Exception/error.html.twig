@@ -11,7 +11,7 @@
 {% block site_content %}
 {# Handwritten numbers exist for these; any other status shows its code in type. #}
 {% set drawn = status_code in [403, 404, 500] %}
-<section class="error-page flex min-h-[calc(100svh-10rem)] items-center overflow-hidden">
+<section class="error-page flex grow items-center overflow-hidden">
     <div class="mx-auto flex w-full max-w-[1200px] flex-col-reverse items-center gap-9 px-4 py-10 sm:px-6 lg:flex-row lg:gap-[72px] lg:py-16">
         <div class="flex w-full flex-col items-center gap-8 text-center lg:min-w-0 lg:flex-1 lg:items-start lg:text-left">
             <div class="flex flex-col gap-3 lg:gap-4">
