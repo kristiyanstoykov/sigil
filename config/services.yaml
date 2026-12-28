@@ -32,6 +32,12 @@ parameters:
     env(MINIO_BUCKET): ''
     env(MINIO_ACCESS_KEY): ''
     env(MINIO_SECRET_KEY): ''
+    # Same for the hosted S3 store; prod requires its values in compose.prod.yaml.
+    env(S3_ENDPOINT): ''
+    env(S3_REGION): 'auto'
+    env(S3_BUCKET): ''
+    env(S3_ACCESS_KEY): ''
+    env(S3_ACCESS_SECRET): ''
 
     # A default, so a deployment picks DigiCert with SIGIL_TSA_ACTIVE_BACKEND alone.
     env(SIGIL_TSA_DIGICERT_URL): 'http://timestamp.digicert.com'
@@ -49,7 +55,7 @@ services:
     App\:
         resource: '../src/'
         exclude:
-            # Configured per-instance below (minio/aws) - not a single autowired service
+            # Configured per-instance below (minio/s3) - not a single autowired service
             - '../src/Document/Service/S3StorageBackend.php'
 
     # add more service definitions when explicit configuration is needed
@@ -84,17 +90,17 @@ services:
             $secretKey: '%env(MINIO_SECRET_KEY)%'
             $pathStyleEndpoint: true
 
-    # Storage backend: real AWS S3. Dormant until AWS_* are supplied (lazy client);
-    # activate with SIGIL_STORAGE_ACTIVE_BACKEND=aws.
-    storage.backend.aws:
+    # Storage backend: a hosted S3-compatible store (Cloudflare R2). Dormant until
+    # S3_* are supplied (lazy client); activate with SIGIL_STORAGE_ACTIVE_BACKEND=s3.
+    storage.backend.s3:
         class: App\Document\Service\S3StorageBackend
         arguments:
-            $id: 'aws'
-            $endpoint: '%env(AWS_ENDPOINT)%'
-            $region: '%env(AWS_REGION)%'
-            $bucket: '%env(AWS_BUCKET)%'
-            $accessKey: '%env(AWS_ACCESS_KEY_ID)%'
-            $secretKey: '%env(AWS_SECRET_ACCESS_KEY)%'
+            $id: 's3'
+            $endpoint: '%env(S3_ENDPOINT)%'
+            $region: '%env(S3_REGION)%'
+            $bucket: '%env(S3_BUCKET)%'
+            $accessKey: '%env(S3_ACCESS_KEY)%'
+            $secretKey: '%env(S3_ACCESS_SECRET)%'
             $pathStyleEndpoint: false
 
 

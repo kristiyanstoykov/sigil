@@ -12,8 +12,8 @@ use Psr\Log\NullLogger;
 
 /**
  * S3-compatible storage backend (ADR-009). One instance per backend: MinIO in
- * dev, real AWS S3 in prod - same class, different endpoint/credentials. The
- * client is built lazily, so an unconfigured backend (e.g. AWS before real
+ * dev, Cloudflare R2 in prod - same class, different endpoint/credentials. The
+ * client is built lazily, so an unconfigured backend (e.g. R2 before real
  * credentials are supplied) never breaks the app - it is only touched when a
  * storage key actually routes to it.
  *
@@ -121,7 +121,7 @@ final class S3StorageBackend implements StorageBackendInterface
 
         // AsyncAws config values are strings; empty endpoint/creds are omitted so
         // an unconfigured backend defaults cleanly (real AWS resolves creds from
-        // the environment/instance role when AWS_* are left blank).
+        // the environment/instance role when they are left blank).
         $config = [
             'region' => $this->region,
             'pathStyleEndpoint' => $this->pathStyleEndpoint ? 'true' : 'false',
@@ -139,7 +139,7 @@ final class S3StorageBackend implements StorageBackendInterface
         return $this->client = new S3Client($config);
     }
 
-    /** The user sees a generic message; the operator needs AWS's own code (AccessDenied, NoSuchBucket, ...). */
+    /** The user sees a generic message; the operator needs the store's own code (AccessDenied, NoSuchBucket, ...). */
     private function logFailure(string $operation, string $objectKey, HttpException $e): void
     {
         $this->logger->error('Object storage {operation} failed on backend {backend}: {aws_code} {aws_message}', [

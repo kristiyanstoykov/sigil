@@ -9,7 +9,7 @@
 #
 # What it changes against the dev file: APP_ENV=prod with debug off, restart on
 # boot (unattended-upgrades reboots the host at night), no host ports on the
-# database / Mercure, image tags you pin explicitly, AWS S3 as the only object
+# database / Mercure, image tags you pin explicitly, Cloudflare R2 as the only object
 # store (no MinIO), no local TSA unless asked for, and every secret read from
 # the environment with no dev fallback.
 # HTTPS: FrankenPHP's Caddy obtains and renews a Let's Encrypt certificate for
@@ -43,11 +43,12 @@ services:
       SIGIL_SEAL_PIN: "${SIGIL_SEAL_PIN:?set SIGIL_SEAL_PIN}"
       SIGIL_TSA_PIN: "${SIGIL_TSA_PIN:?set SIGIL_TSA_PIN}"
       SIGIL_ARCHIVE_PIN: "${SIGIL_ARCHIVE_PIN:?set SIGIL_ARCHIVE_PIN}"
-      SIGIL_STORAGE_ACTIVE_BACKEND: aws
-      AWS_REGION: "${AWS_REGION:?set AWS_REGION}"
-      AWS_BUCKET: "${AWS_BUCKET:?set AWS_BUCKET}"
-      AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:?set AWS_ACCESS_KEY_ID - a key scoped to this one bucket}"
-      AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY:?set AWS_SECRET_ACCESS_KEY}"
+      SIGIL_STORAGE_ACTIVE_BACKEND: s3
+      S3_ENDPOINT: "${S3_ENDPOINT:?set S3_ENDPOINT, e.g. https://ACCOUNT_ID.eu.r2.cloudflarestorage.com}"
+      S3_REGION: "${S3_REGION:-auto}"
+      S3_BUCKET: "${S3_BUCKET:?set S3_BUCKET}"
+      S3_ACCESS_KEY: "${S3_ACCESS_KEY:?set S3_ACCESS_KEY - a key scoped to this one bucket}"
+      S3_ACCESS_SECRET: "${S3_ACCESS_SECRET:?set S3_ACCESS_SECRET}"
       SIGIL_TSA_ACTIVE_BACKEND: "${SIGIL_TSA_ACTIVE_BACKEND:?set SIGIL_TSA_ACTIVE_BACKEND (digicert, freetsa, or local_uts with --profile local-tsa)}"
     ports: !override
       - "80:80"
