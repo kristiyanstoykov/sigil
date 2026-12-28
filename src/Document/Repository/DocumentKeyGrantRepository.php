@@ -70,7 +70,7 @@ final class DocumentKeyGrantRepository extends ServiceEntityRepository
             ->setParameter('document', $document)
             ->setParameter('owner', $document->getOwner())
             ->groupBy('u.id')
-            ->orderBy('u.email', 'ASC')
+            ->orderBy('u.email', \SortDirection::Ascending)
             ->getQuery()
             ->getResult();
     }

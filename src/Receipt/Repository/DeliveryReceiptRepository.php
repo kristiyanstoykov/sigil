@@ -40,7 +40,7 @@ final class DeliveryReceiptRepository extends ServiceEntityRepository
         return $this->createQueryBuilder('r')
             ->andWhere('r.documentId = :documentId')
             ->setParameter('documentId', $documentId, 'uuid')
-            ->orderBy('r.sealedAt', 'DESC')
+            ->orderBy('r.sealedAt', \SortDirection::Descending)
             ->getQuery()
             ->getResult();
     }
@@ -56,7 +56,7 @@ final class DeliveryReceiptRepository extends ServiceEntityRepository
         return $this->createQueryBuilder('r')
             ->join(DeliveryReceiptKeyGrant::class, 'g', Join::ON, 'g.receipt = r AND g.user = :user')
             ->setParameter('user', $user)
-            ->orderBy('r.sealedAt', 'DESC')
+            ->orderBy('r.sealedAt', \SortDirection::Descending)
             ->getQuery()
             ->getResult();
     }

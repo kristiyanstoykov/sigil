@@ -117,7 +117,7 @@ final class NotificationRepository extends ServiceEntityRepository
         return $this->createQueryBuilder('n')
             ->andWhere('n.recipient = :user')
             ->setParameter('user', $user)
-            ->orderBy('n.createdAt', 'DESC')
-            ->addOrderBy('n.id', 'DESC');
+            ->orderBy('n.createdAt', \SortDirection::Descending)
+            ->addOrderBy('n.id', \SortDirection::Descending);
     }
 }

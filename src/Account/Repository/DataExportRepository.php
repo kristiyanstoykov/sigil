@@ -25,7 +25,7 @@ final class DataExportRepository extends ServiceEntityRepository
         return $this->createQueryBuilder('e')
             ->andWhere('e.owner = :owner')
             ->setParameter('owner', $owner)
-            ->orderBy('e.createdAt', 'DESC')
+            ->orderBy('e.createdAt', \SortDirection::Descending)
             ->setMaxResults(1)
             ->getQuery()
             ->getOneOrNullResult();

@@ -213,8 +213,11 @@ def resolve_page(writer: IncrementalPdfFileWriter, page: int) -> int:
 
 def page_rect(writer: IncrementalPdfFileWriter, page: int) -> tuple:
     """The page's /MediaBox, normalised to (x1, y1, x2, y2) with x1<x2, y1<y2."""
-    page_obj, _ = writer.find_page_for_modification(page)
-    x1, y1, x2, y2 = (float(v) for v in page_obj.get_object()["/MediaBox"].get_object())
+    node = writer.find_page_for_modification(page)[0].get_object()
+    # /MediaBox is inheritable: a page may leave it to a parent /Pages node.
+    while "/MediaBox" not in node and "/Parent" in node:
+        node = node["/Parent"].get_object()
+    x1, y1, x2, y2 = (float(v) for v in node["/MediaBox"].get_object())
     return min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)
 
 

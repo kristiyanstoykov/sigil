@@ -53,7 +53,7 @@ final class TempDownloadRepository extends ServiceEntityRepository
             ->andWhere('t.groupId = :group')
             ->setParameter('owner', $owner)
             ->setParameter('group', $groupId, 'uuid')
-            ->orderBy('t.filename', 'ASC')
+            ->orderBy('t.filename', \SortDirection::Ascending)
             ->getQuery()
             ->getResult();
     }

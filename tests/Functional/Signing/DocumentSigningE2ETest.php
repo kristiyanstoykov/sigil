@@ -112,6 +112,25 @@ class DocumentSigningE2ETest extends AuthWebTestCase
         self::assertSame('INTACT TRUSTED', $this->validatePades($signedBytes, $projectDir));
     }
 
+    /** The page size may sit on the parent /Pages node; stamp placement used to fail with a KeyError. */
+    public function testAPdfWithAnInheritedPageSizeCanBeSigned(): void
+    {
+        $container = static::getContainer();
+        $projectDir = (string) $container->getParameter('kernel.project_dir');
+        $pdf = (string) file_get_contents($projectDir.'/tests/Fixtures/inherited-mediabox.pdf');
+
+        $user = $this->createUser($this->uniqueEmail('e2e-mediabox'));
+        $document = $container->get(DocumentUploader::class)->upload($user, $pdf, 'Inherited.pdf');
+
+        $certificate = $container->get(CertificateIssuer::class)->issueForUser($user, self::PIN);
+        $this->tokensToCleanUp[] = $certificate->getTokenLabel();
+
+        $signedVersion = $container->get(DocumentSigner::class)->sign($document, $certificate, $user, self::PIN);
+
+        $signedBytes = $container->get(DocumentDownloader::class)->download($signedVersion, $user);
+        self::assertSame('INTACT TRUSTED', $this->validatePades($signedBytes, $projectDir));
+    }
+
     public function testAHybridCrossReferencePdfCanBeSigned(): void
     {
         $container = static::getContainer();
